@@ -153,6 +153,19 @@ On MySQL/MariaDB, statements without an insert ID report `0`. This avoids the fo
 `SELECT LAST_INSERT_ID(0)` and `SELECT LAST_INSERT_ID()` statements and does not change
 the shared transaction connection.
 
+ILIAS MySQL/MariaDB disables the native transaction wrappers even with InnoDB.
+`Base3IliasDatabase` therefore executes transaction-control SQL through the existing
+`ilDBPdoInterface::manipulate()` on the same connection. It starts a read/write
+transaction only after the server has accepted `SET TRANSACTION READ WRITE`, which
+rejects an already active transaction without committing it. Commit and rollback
+explicitly disable chaining and connection release. Nested transactions and finishing
+a transaction not started by the adapter are rejected. Callers must use transactional
+tables, avoid implicit-commit statements (including DDL), and not mix native
+transaction control with the adapter. No second connection or change to the host
+transaction settings is required. Transaction statements do not replace the last
+statement's affected-row or insert-ID information.
+
+
 ## Production PHP error reporting
 
 `Base3IliasRuntime` keeps `display_errors` disabled when `DEBUG=0`, but leaves fatal

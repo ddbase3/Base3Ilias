@@ -32,7 +32,12 @@ use ilDBPdoInterface;
  * - insertId() captures the native PDO insert ID immediately after manipulate(). The MySQL/MariaDB
  *   driver reports 0 for statements that do not produce an insert ID. No extra SQL is executed.
  * - Database exceptions are recorded for isError()/errorNumber()/errorMessage() and rethrown unchanged.
- * - Transaction return values are checked; failed transaction operations are exposed as exceptions.
+ * - ILIAS MySQL/MariaDB drivers disable the native transaction wrappers even for InnoDB.
+ *   BASE3 uses transaction SQL on the same ILIAS-managed connection for transactional tables.
+ * - Transactions are not nested. The server rejects an active transaction before START TRANSACTION.
+ *   Only a transaction begun by this adapter may be committed or rolled back through it.
+ * - Transaction callers must use transactional tables and must not issue implicit-commit statements
+ *   or mix native transaction control with the adapter. Failures are exposed as exceptions.
  */
 class Base3IliasDatabase implements IDatabase {
 
@@ -44,6 +49,7 @@ class Base3IliasDatabase implements IDatabase {
 	private int $lastAffectedRows = 0;
 	private int|string $lastInsertId = 0;
 	private ?\Throwable $lastError = null;
+	private bool $transactionActive = false;
 
 	public function __construct() {
 		global $DIC;
@@ -79,9 +85,16 @@ class Base3IliasDatabase implements IDatabase {
 		try {
 			$this->requireDb();
 
-			if(!$this->db->beginTransaction()) {
-				throw new \RuntimeException('ILIAS failed to begin the database transaction.');
+			if($this->transactionActive) {
+				throw new \RuntimeException('Nested BASE3 database transactions are not supported.');
 			}
+
+			// SET TRANSACTION without SESSION is rejected if the shared connection is already in
+			// a transaction. START TRANSACTION alone would implicitly commit that transaction.
+			// This sets only the access mode of the next transaction, not session defaults.
+			$this->db->manipulate('SET TRANSACTION READ WRITE');
+			$this->db->manipulate('START TRANSACTION');
+			$this->transactionActive = true;
 		} catch(\Throwable $error) {
 			$this->rememberError($error);
 			throw $error;
@@ -94,9 +107,12 @@ class Base3IliasDatabase implements IDatabase {
 		try {
 			$this->requireDb();
 
-			if(!$this->db->commit()) {
-				throw new \RuntimeException('ILIAS failed to commit the database transaction.');
+			if(!$this->transactionActive) {
+				throw new \RuntimeException('No BASE3 database transaction is active.');
 			}
+
+			$this->db->manipulate('COMMIT AND NO CHAIN NO RELEASE');
+			$this->transactionActive = false;
 		} catch(\Throwable $error) {
 			$this->rememberError($error);
 			throw $error;
@@ -109,9 +125,12 @@ class Base3IliasDatabase implements IDatabase {
 		try {
 			$this->requireDb();
 
-			if(!$this->db->rollback()) {
-				throw new \RuntimeException('ILIAS failed to roll back the database transaction.');
+			if(!$this->transactionActive) {
+				throw new \RuntimeException('No BASE3 database transaction is active.');
 			}
+
+			$this->db->manipulate('ROLLBACK AND NO CHAIN NO RELEASE');
+			$this->transactionActive = false;
 		} catch(\Throwable $error) {
 			$this->rememberError($error);
 			throw $error;

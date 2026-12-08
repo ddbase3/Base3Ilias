@@ -102,6 +102,165 @@ final class Base3IliasDatabaseTest extends TestCase {
 		self::assertSame('Database write failed.', $adapter->errorMessage());
 	}
 
+	public function testTransactionUsesSqlOnTheSharedNativeConnection(): void {
+		$sql = "INSERT INTO example_table (name) VALUES ('test')";
+		$db = $this->createMock(ilDBPdoInterface::class);
+		$db->expects(self::never())->method('beginTransaction');
+		$db->expects(self::never())->method('commit');
+		$db->expects(self::never())->method('rollback');
+		$queries = [];
+		$db->expects(self::exactly(7))->method('manipulate')->willReturnCallback(
+			static function(string $query) use (&$queries, $sql): int {
+				$queries[] = $query;
+				return $query === $sql ? 1 : 0;
+			}
+		);
+		$db->expects(self::once())->method('getLastInsertId')->willReturn(123);
+		$adapter = $this->createAdapter($db);
+		$adapter->beginTransaction();
+		$adapter->nonQuery($sql);
+		$adapter->commit();
+		$adapter->beginTransaction();
+		$adapter->rollback();
+
+		self::assertSame([
+			'SET TRANSACTION READ WRITE', 'START TRANSACTION', $sql,
+			'COMMIT AND NO CHAIN NO RELEASE',
+			'SET TRANSACTION READ WRITE', 'START TRANSACTION', 'ROLLBACK AND NO CHAIN NO RELEASE'
+		], $queries);
+		self::assertSame(1, $adapter->affectedRows());
+		self::assertSame(123, $adapter->insertId());
+		self::assertFalse($adapter->isError());
+	}
+
+	public function testNestedTransactionDoesNotStartOrCommitAnotherTransaction(): void {
+		$db = $this->createMock(ilDBPdoInterface::class);
+		$queries = [];
+		$db->expects(self::exactly(3))->method('manipulate')->willReturnCallback(
+			static function(string $query) use (&$queries): int {
+				$queries[] = $query;
+				return 0;
+			}
+		);
+		$adapter = $this->createAdapter($db);
+		$adapter->beginTransaction();
+		try {
+			$adapter->beginTransaction();
+			self::fail('Nested transaction accepted.');
+		} catch(RuntimeException $error) {
+			self::assertTrue($adapter->isError());
+		}
+		$adapter->rollback();
+		self::assertSame([
+			'SET TRANSACTION READ WRITE', 'START TRANSACTION', 'ROLLBACK AND NO CHAIN NO RELEASE'
+		], $queries);
+	}
+
+	public function testExistingHostTransactionIsNotCommittedOrRolledBack(): void {
+		$error = new RuntimeException('Transaction characteristics cannot be changed while a transaction is in progress.', 1568);
+		$db = $this->createMock(ilDBPdoInterface::class);
+		$db->expects(self::once())->method('manipulate')->with('SET TRANSACTION READ WRITE')->willThrowException($error);
+		$adapter = $this->createAdapter($db);
+		try {
+			$adapter->beginTransaction();
+			self::fail('Existing host transaction was accepted.');
+		} catch(RuntimeException $caught) {
+			self::assertSame($error, $caught);
+			self::assertSame(1568, $adapter->errorNumber());
+		}
+		foreach(['commit', 'rollback'] as $method) {
+			try {
+				$adapter->$method();
+				self::fail('Foreign transaction completion was accepted.');
+			} catch(RuntimeException $caught) {
+				self::assertSame('No BASE3 database transaction is active.', $caught->getMessage());
+			}
+		}
+	}
+
+	public function testFailedCommitKeepsRollbackAvailable(): void {
+		$error = new RuntimeException('Commit failed.', 1213);
+		$db = $this->createMock(ilDBPdoInterface::class);
+		$queries = [];
+		$db->expects(self::exactly(4))->method('manipulate')->willReturnCallback(
+			static function(string $query) use (&$queries, $error): int {
+				$queries[] = $query;
+				if($query === 'COMMIT AND NO CHAIN NO RELEASE') throw $error;
+				return 0;
+			}
+		);
+		$adapter = $this->createAdapter($db);
+		$adapter->beginTransaction();
+		try {
+			$adapter->commit();
+			self::fail('Failed commit was accepted.');
+		} catch(RuntimeException $caught) {
+			self::assertSame($error, $caught);
+			self::assertSame(1213, $adapter->errorNumber());
+		}
+		$adapter->rollback();
+		self::assertSame([
+			'SET TRANSACTION READ WRITE', 'START TRANSACTION',
+			'COMMIT AND NO CHAIN NO RELEASE', 'ROLLBACK AND NO CHAIN NO RELEASE'
+		], $queries);
+		self::assertFalse($adapter->isError());
+	}
+
+	public function testFailedStartDoesNotClaimTransaction(): void {
+		$error = new RuntimeException('START failed.', 1205);
+		$db = $this->createMock(ilDBPdoInterface::class);
+		$db->expects(self::exactly(2))->method('manipulate')->willReturnCallback(
+			static function(string $query) use ($error): int {
+				if($query === 'START TRANSACTION') throw $error;
+				self::assertSame('SET TRANSACTION READ WRITE', $query);
+				return 0;
+			}
+		);
+		$adapter = $this->createAdapter($db);
+		try {
+			$adapter->beginTransaction();
+			self::fail('Failed START was accepted.');
+		} catch(RuntimeException $caught) {
+			self::assertSame($error, $caught);
+		}
+		$this->expectExceptionMessage('No BASE3 database transaction is active.');
+		$adapter->rollback();
+	}
+
+	public function testFailedRollbackKeepsTransactionOwnership(): void {
+		$error = new RuntimeException('Rollback failed.', 1213);
+		$db = $this->createMock(ilDBPdoInterface::class);
+		$queries = [];
+		$db->expects(self::exactly(4))->method('manipulate')->willReturnCallback(
+			static function(string $query) use (&$queries, $error): int {
+				$queries[] = $query;
+				if(count($queries) === 3) throw $error;
+				return 0;
+			}
+		);
+		$adapter = $this->createAdapter($db);
+		$adapter->beginTransaction();
+		try {
+			$adapter->rollback();
+			self::fail('Failed rollback was accepted.');
+		} catch(RuntimeException $caught) {
+			self::assertSame($error, $caught);
+			self::assertSame(1213, $adapter->errorNumber());
+		}
+		try {
+			$adapter->beginTransaction();
+			self::fail('A new transaction was started after a failed rollback.');
+		} catch(RuntimeException $caught) {
+			self::assertSame('Nested BASE3 database transactions are not supported.', $caught->getMessage());
+		}
+		$adapter->rollback();
+		self::assertSame([
+			'SET TRANSACTION READ WRITE', 'START TRANSACTION',
+			'ROLLBACK AND NO CHAIN NO RELEASE', 'ROLLBACK AND NO CHAIN NO RELEASE'
+		], $queries);
+		self::assertFalse($adapter->isError());
+	}
+
 	private function createAdapter(ilDBPdoInterface $db): Base3IliasDatabase {
 		$GLOBALS['DIC'] = new Base3IliasDatabaseTestFixture1($db);
 
