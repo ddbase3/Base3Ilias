@@ -598,3 +598,10 @@ Native ILIAS administration displays now enforce host system administrator right
 ## Native mode notices
 
 `IModeInfoProvider` is a discoverable description of one native ILIAS mode notice. It does not store or publish identity data. The actual feature owner supplies the notice, and the existing ILIAS UIHook registers the single native layout provider.
+
+### Classmap artifact access
+
+Classmap and constructor-cache artifacts remain in the existing client-local
+artifact directory. Interface discovery adds declaration names to the existing
+index, not a new data store or recipient. The shared writer applies the process umask before publication. Access remains
+restricted by the client-local artifact directory. No separate writer is added.

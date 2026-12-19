@@ -47,8 +47,8 @@ final class Base3IliasClassMapModuleScanTest extends TestCase {
 
 			$map = (new ReflectionClass(Base3IliasClassMap::class))->newInstanceWithoutConstructor();
 			$classes = [];
-			(new ReflectionMethod(Base3IliasClassMap::class, 'scanModuleClasses'))->invokeArgs(
-				$map, [&$classes, $root, $namespace]
+			(new ReflectionMethod(Base3IliasClassMap::class, 'scanClasses'))->invokeArgs(
+				$map, [&$classes, dirname($root), basename($root), "", $namespace]
 			);
 
 			self::assertCount(2, $classes);
@@ -83,14 +83,22 @@ final class Base3IliasClassMapModuleScanTest extends TestCase {
 
 			$map = (new ReflectionClass(Base3IliasClassMap::class))->newInstanceWithoutConstructor();
 			$classes = [];
-			(new ReflectionMethod(Base3IliasClassMap::class, 'scanModuleClasses'))->invokeArgs(
-				$map, [&$classes, $root . '/', $namespace, 'Deep']
+			(new ReflectionMethod(Base3IliasClassMap::class, 'scanClasses'))->invokeArgs(
+				$map, [&$classes, dirname($root), basename($root), "", $namespace, "Deep"]
 			);
 
-			self::assertCount(1, $classes);
-			self::assertSame($namespace . '\\Deep\\StringableSubject', $classes[0]['class']);
-			self::assertSame($root . '/Deep/StringableSubject.php', $classes[0]['file']);
-			self::assertArrayHasKey(\Stringable::class, $classes[0]['interfaces']);
+			self::assertCount(2, $classes);
+			$entries = array_column($classes, null, 'class');
+			$subject = $entries[$namespace . '\\Deep\\StringableSubject'];
+			$interface = $entries[$namespace . '\\Deep\\OnlyInterface'];
+			self::assertSame($root . '/Deep/StringableSubject.php', $subject['file']);
+			self::assertContains(\Stringable::class, $subject['interfaces']);
+			self::assertTrue($interface['isInterface']);
+			(new ReflectionProperty(Base3IliasClassMap::class, 'map'))->setValue($map, []);
+			(new ReflectionMethod(Base3IliasClassMap::class, 'fillClassMap'))->invoke($map, 'Fixture', $classes);
+			self::assertContains($interface['class'], $map->getInterfaces());
+			self::assertSame([], $map->getClassesByInterface($interface['class']));
+			self::assertSame([$subject['class']], $map->getClassesByInterface(\Stringable::class));
 		}
 		finally {
 			$this->removeFixture($root);
@@ -105,8 +113,8 @@ final class Base3IliasClassMapModuleScanTest extends TestCase {
 			file_put_contents($root . '/ignored.txt', 'no PHP classes');
 			$classes = [];
 			$map = (new ReflectionClass(Base3IliasClassMap::class))->newInstanceWithoutConstructor();
-			(new ReflectionMethod(Base3IliasClassMap::class, 'scanModuleClasses'))->invokeArgs(
-				$map, [&$classes, $root, 'Qualitus\\Test\\MissingNamespace']
+			(new ReflectionMethod(Base3IliasClassMap::class, 'scanClasses'))->invokeArgs(
+				$map, [&$classes, dirname($root), basename($root), '', 'Qualitus\\Test\\MissingNamespace']
 			);
 			self::assertSame([], $classes);
 		}
@@ -138,18 +146,18 @@ final class Base3IliasClassMapModuleScanTest extends TestCase {
 
 			self::assertCount(2, $targets);
 			$byModule = array_column($targets, null, 'module');
-			self::assertSame('Base3\\Core', $byModule['Core']['namespace']);
-			self::assertSame($base3Root . '/src', $byModule['Core']['srcPath']);
-			self::assertSame('Qualitus\\KimChat', $byModule['KimChat']['namespace']);
-			self::assertSame($qualitusRoot . '/src', $byModule['KimChat']['srcPath']);
+			self::assertSame('Base3\\Core', $byModule['Core']['subns']);
+			self::assertSame($base3Root . '/src', $byModule['Core']['basedir'] . '/' . $byModule['Core']['app'] . '/' . $byModule['Core']['subdir']);
+			self::assertSame('Qualitus\\KimChat', $byModule['KimChat']['subns']);
+			self::assertSame($qualitusRoot . '/src', $byModule['KimChat']['basedir'] . '/' . $byModule['KimChat']['app'] . '/' . $byModule['KimChat']['subdir']);
 
 			foreach ($byModule as $name => $target) {
 				$classes = [];
-				(new ReflectionMethod(Base3IliasClassMap::class, 'scanModuleClasses'))->invokeArgs(
-					$map, [&$classes, $target['srcPath'], $target['namespace']]
+				(new ReflectionMethod(Base3IliasClassMap::class, 'scanClasses'))->invokeArgs(
+					$map, [&$classes, $target['basedir'], $target['app'], $target['subdir'], $target['subns']]
 				);
 				self::assertCount(1, $classes, $name);
-				self::assertArrayHasKey(\Stringable::class, $classes[0]['interfaces']);
+				self::assertContains(\Stringable::class, $classes[0]['interfaces']);
 			}
 		}
 		finally {

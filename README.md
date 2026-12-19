@@ -411,3 +411,14 @@ existing `vendor/composer/vendor/autoload.php` before calling
 `Base3IliasRuntime::bootStandaloneAndDispatch(true)`. ILIAS Composer already
 loads BASE3 component `src/` namespaces. No standalone `Base3Framework`
 launcher, additional loader, or alternate classmap is installed.
+
+### Classmap artifacts and execution identity
+
+The ILIAS classmap supplies host module paths and manifest namespaces to the
+shared scanner. It inherits generation and cache validation; interface-only
+modules are indexed without instantiating their declarations.
+
+The shared atomic cache writer applies ordinary file creation permissions before
+publication. CLI and web users can share artifacts when the deployment directory
+permissions and process umask permit access. Existing owner-only artifacts must
+be repaired once by the deployment administrator.
