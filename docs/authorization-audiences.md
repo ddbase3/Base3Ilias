@@ -7,9 +7,10 @@ feature controls described here only configure BASE3-defined membership and feat
 availability; they do **not** assign native ILIAS roles, write object permissions or
 replace `ilRbacSystem::checkAccessOfUser()`.
 
-The BASE3 framework contains interfaces, DTOs, and the reusable read-only
-`UserCriterionEvaluator`. It does not require any authorization database. `Base3Ilias`
-provides the implementation on top of ILIAS's active `ISettingsStore`.
+Core provides the shared AudienceCatalog and UserCriterionEvaluator.
+ClientStack supplies the shared IAudienceEditor. Base3Ilias composes these services
+with the existing ILIAS settings addresses, the base3iliasrolecriterion and native
+identity/authorization services. No additional authorization database is required.
 
 ## Groups: code and user-created
 
@@ -25,7 +26,7 @@ and never replace the code-owned membership. The group UI displays fixed criteri
 read-only, separately from editable additions. A project plugin can
 contribute more code groups or predicates without a settings record.
 
-The Groups administration display also creates ordinary `Base3\Usermanager\Group`
+The Groups administration display also creates ordinary `Base3\CoreFoundation\Usermanager\Group`
 objects stored in the existing `base3ilias/groups` settings dataset, under `groups`.
 These are **data definitions**, not dynamically created implementations of `IGroup`.
 Their names cannot collide with code-discovered groups. A managed group can be removed
@@ -58,14 +59,17 @@ effective native role IDs, not a second rights engine.
 A persisted `[]` denies a feature deliberately; lack of a saved override uses
 `IFeature::getDefaultAudience()`. Native host permissions can impose further rules.
 
-The ILIAS adapter stores all overrides together in one
+The shared Core catalog stores all ILIAS overrides together in one
 `base3_authorization_features/catalog` dataset under `rules` and commits it in one
 settings write. **No second group/permission store is created.** Feature audience
 configuration is server-side restricted to ILIAS system administrators in the BASE3
 `development` group and protected
 by an ILIAS session CSRF token. The framework routes global feature checks through
-`IAuthorizationService` and uses the trusted `IUsermanager` user and effective BASE3
-group names for the single `UserCriterionEvaluator` call.
+`IAuthorizationService` and uses the trusted IUsermanager subject and shared audience catalog.
+An explicit user subject is verified by native ID through getUserById().
+The same logical group criteria apply to that user, not the current actor.
+An absent, mismatched, anonymous explicit or unavailable recipient is denied;
+no worker impersonation or native role assignment is used.
 
 ## Migrations and rollback
 
@@ -115,3 +119,8 @@ The evaluator reuses effective ILIAS roles and a request-local resolved BASE3 gr
 list. It neither traverses the ILIAS repository tree nor caches cross-user permission
 decisions. For large native resource lists, continue using the native RBAC/query
 filtering APIs described in `authorization-adapters.md`.
+
+The previous two configuration classes contain only their historical migration
+converters, so the versioned migration step source, name, version and behavior
+remain intact. There is no runtime read or conversion path through these classes.
+The removed ILIAS-specific editor is replaced by the ClientStack row service.

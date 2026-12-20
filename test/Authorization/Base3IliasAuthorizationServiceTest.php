@@ -32,7 +32,9 @@ use Base3\CoreFoundation\Usermanager\Role;
 use Base3\CoreFoundation\Usermanager\User;
 use Base3\Core\Usermanager\UserCriterionEvaluator;
 use Base3\Base3Ilias\Authorization\Base3IliasAuthorizationService;
-use Base3\Base3Ilias\Service\Base3IliasFeatureConfiguration;
+use Base3\Core\Usermanager\AudienceCatalog;
+use Base3\CoreFoundation\Usermanager\Api\IGroup;
+use Base3\Core\Usermanager\Criterion\Base3UserIdCriterion;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use ilRbacSystem;
@@ -219,15 +221,15 @@ final class Base3IliasAuthorizationServiceTest extends TestCase {
 		self::assertTrue($decisions[0]->isAllowed());
 	}
 
-	public function testFeaturePermissionsRequireCurrentUserAndGlobalTarget(): void {
+	public function testFeaturePermissionsRequireVerifiedSubjectAndGlobalTarget(): void {
 		$rbac = $this->createMock(ilRbacSystem::class);
 		$rbac->expects(self::never())->method('checkAccessOfUser');
-		$service = $this->service($rbac);
+		$service = $this->service($rbac, null, null, $this->featureMap());
 		$permission = Permission::for('feature', 'read_dashboard');
 		$globalOnly = $service->decide(new AuthorizationRequest('ilias', $permission, $this->resource(17)));
 		self::assertSame('feature_is_global', $globalOnly->reasonCode);
 		$anotherSubject = $service->decide(new AuthorizationRequest('ilias', $permission, null, new SubjectReference('ilias', 'user', 24)));
-		self::assertSame('feature_subject_not_current', $anotherSubject->reasonCode);
+		self::assertSame('unknown_subject', $anotherSubject->reasonCode);
 	}
 
 	public function testUnknownFeaturePermissionIsDeniedWithoutNativeRbac(): void {
@@ -247,7 +249,7 @@ final class Base3IliasAuthorizationServiceTest extends TestCase {
 		]);
 		$decision = $this->service($rbac, null, null, $map)->decide(new AuthorizationRequest('ilias', Permission::for('feature', 'read_dashboard')));
 		self::assertSame('indeterminate', $decision->outcome);
-		self::assertSame('duplicate_feature_permission', $decision->reasonCode);
+		self::assertSame('native_authority_error', $decision->reasonCode);
 	}
 
 	public function testConfiguredEmptyFeatureAudienceDeniesAccessEvenForDevelopmentGroup(): void {
@@ -257,7 +259,7 @@ final class Base3IliasAuthorizationServiceTest extends TestCase {
 		$store = $this->createMock(ISettingsStore::class);
 		$store->method('get')->willReturn(['rules' => ['base3iliasauthorizationfeaturefixture' => []]]);
 		$groups = $this->createMock(IUsermanager::class);
-		$groups->method('getGroups')->willReturn([Group::fromArray(['name' => 'development'])]);
+		$groups->method('getUser')->willReturn(User::fromArray(['id' => 23]));
 		$decision = $this->service($rbac, null, $groups, $map, null, $store)->decide(new AuthorizationRequest('ilias', Permission::for('feature', 'read_dashboard')));
 		self::assertSame('deny', $decision->outcome);
 		self::assertSame('feature_audience_not_allowed', $decision->reasonCode);
@@ -268,11 +270,42 @@ final class Base3IliasAuthorizationServiceTest extends TestCase {
 		$rbac->expects(self::never())->method('checkAccessOfUser');
 		$map = $this->featureMap();
 		$users = $this->createMock(IUsermanager::class);
-		$users->method('getGroups')->willReturn([Group::fromArray(['name' => 'development'])]);
+		$users->expects(self::never())->method('getGroups');
 		$users->method('getUser')->willReturn(User::fromArray(['id' => 23]));
 		$decision = $this->service($rbac, null, $users, $map)->decide(new AuthorizationRequest('ilias', Permission::for('feature', 'read_dashboard')));
 		self::assertSame('allow', $decision->outcome);
 		self::assertSame('base3_feature_audience', $decision->reasonCode);
+	}
+
+	public function testExplicitRecipientIsEvaluatedWithoutAnActorAndWithdrawalDenies(): void {
+		$rbac = $this->createMock(ilRbacSystem::class);
+		$rbac->expects(self::never())->method('checkAccessOfUser');
+		$actor = $this->createMock(IAccesscontrol::class);
+		$actor->method('getUserId')->willReturn(null);
+		$users = $this->createMock(IUsermanager::class);
+		$users->expects(self::never())->method('getUser');
+		$users->expects(self::never())->method('getGroups');
+		$users->method('getUserById')->willReturnCallback(static fn($id): ?User => match ($id) {
+			24 => User::fromArray(['id' => 24]),
+			25 => User::fromArray(['id' => 25]),
+			26 => User::fromArray(['id' => 24]),
+			default => null
+		});
+		$rules = [];
+		$store = $this->createMock(ISettingsStore::class);
+		$store->method('get')->willReturnCallback(static function(string $group) use (&$rules): array {
+			return $group === 'base3_authorization_features' ? ['rules' => $rules] : [];
+		});
+		$service = $this->service($rbac, $actor, $users, $this->featureMap(), null, $store);
+		$check = static fn(int $id) => $service->decide(new AuthorizationRequest(
+			'ilias', Permission::for('feature', 'read_dashboard'), subject: new SubjectReference('ilias', 'user', $id)
+		))->isAllowed();
+		self::assertTrue($check(24));
+		self::assertFalse($check(25));
+		self::assertFalse($check(26));
+		self::assertFalse($check(27));
+		$rules = ['base3iliasauthorizationfeaturefixture' => []];
+		self::assertFalse($check(24));
 	}
 
 	private function resource(int|string $id): ResourceReference {
@@ -281,7 +314,15 @@ final class Base3IliasAuthorizationServiceTest extends TestCase {
 
 	private function featureMap(): IClassMap {
 		$map = $this->createMock(IClassMap::class);
-		$map->method('getInstancesByInterface')->willReturn([new Base3IliasAuthorizationFeatureFixture()]);
+		$group = $this->createMock(IGroup::class);
+		$group->method('getGroup')->willReturn(Group::fromArray(['name' => 'development']));
+		$group->method('getCriteria')->willReturn(['criterion' => 'base3useridcriterion', 'config' => ['user_ids' => [23, 24]]]);
+		$map->method('getInstancesByInterface')->willReturnCallback(static fn(string $interface): array => match ($interface) {
+			IFeature::class => [new Base3IliasAuthorizationFeatureFixture()],
+			IGroup::class => [$group],
+			default => []
+		});
+		$map->method('getInstanceByInterfaceName')->willReturn(new Base3UserIdCriterion());
 		return $map;
 	}
 
@@ -307,9 +348,9 @@ final class Base3IliasAuthorizationServiceTest extends TestCase {
 			$store->method('get')->willReturn([]);
 		}
 		$evaluator = new UserCriterionEvaluator($map);
-		$configuration = new Base3IliasFeatureConfiguration($store, $evaluator, $map);
+		$configuration = new AudienceCatalog($store, $map, $evaluator, 'base3ilias', 'groups', 'base3_authorization_features', 'catalog', ['managed', 'code']);
 		return new Base3IliasAuthorizationService(
-			$access, $users, $map, $configuration, $evaluator, $rbac, $logger ?? $this->createMock(ILogger::class)
+			$access, $users, $configuration, $rbac, $logger ?? $this->createMock(ILogger::class)
 		);
 	}
 }

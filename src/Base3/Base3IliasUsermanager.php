@@ -19,8 +19,7 @@ namespace Base3\Base3Ilias\Base3;
 
 use Base3\CoreFoundation\Api\ICheck;
 use Base3\CoreFoundation\Accesscontrol\Api\IAccesscontrol;
-use Base3\Core\Usermanager\UserCriterionEvaluator;
-use Base3\Base3Ilias\Service\Base3IliasGroupConfiguration;
+use Base3\Core\Usermanager\AudienceCatalog;
 use Base3\CoreFoundation\Usermanager\Api\IUsermanager;
 use Base3\CoreFoundation\Usermanager\Group;
 use Base3\CoreFoundation\Usermanager\Permission;
@@ -33,7 +32,6 @@ use ilObjUser;
 class Base3IliasUsermanager implements IUsermanager, ICheck {
 
 	private ?User $user = null;
-	private ?array $groups = null;
 	private ?array $roles = null;
 	private ?array $permissions = null;
 	private ?array $allPermissions = null;
@@ -41,8 +39,7 @@ class Base3IliasUsermanager implements IUsermanager, ICheck {
 	public function __construct(
 		private readonly IAccesscontrol $accesscontrol,
 		private readonly \ilRbacReview $rbacreview,
-		private readonly UserCriterionEvaluator $criterionEvaluator,
-		private readonly Base3IliasGroupConfiguration $groupConfiguration,
+		private readonly AudienceCatalog $audiences,
 		private readonly ilDBInterface $database
 	) {}
 
@@ -74,36 +71,8 @@ class Base3IliasUsermanager implements IUsermanager, ICheck {
 	}
 
 	public function getGroups() {
-		if ($this->groups !== null) return $this->groups;
-		$user = $this->getUser();
-		$groups = [];
-		$explicitMatch = false;
-		foreach ($this->groupConfiguration->getEntries() as $entry) {
-			try {
-				$matched = $this->criterionEvaluator->matches($user, $entry['criteria']);
-			} catch (\InvalidArgumentException $error) {
-				$matched = false;
-			}
-			if (!$matched) continue;
-			$groups[] = $entry['group'];
-			if ($entry['editable']) $explicitMatch = true;
-		}
-		if ($user !== null && !$explicitMatch) {
-			$settings = $this->groupConfiguration->get();
-			$fallback = trim((string)($settings['default_group'] ?? ''));
-			// Privileged groups must always have an explicit criterion, never a fallback assignment.
-			if (!in_array($fallback, ['', 'development', 'administration'], true)) {
-				foreach ($this->groupConfiguration->getEntries() as $entry) {
-					if (!$entry['editable'] || (string)$entry['group']->name !== $fallback) continue;
-					$groups[] = $entry['group'];
-					break;
-				}
-			}
-		}
-		$this->groups = $groups;
-		return $groups;
+		return $this->audiences->getGroupsForUser($this->getUser());
 	}
-
 
 	public function getRoles() {
 		if ($this->roles !== null) return $this->roles;
@@ -269,13 +238,23 @@ class Base3IliasUsermanager implements IUsermanager, ICheck {
 	}
 
 	public function getAllGroups() {
-		return $this->groupConfiguration->getGroups();
+		return $this->audiences->getGroups();
 	}
 
 
 
 	public function getAllRoles() {
-		return $this->getRoles();
+		$ids = array_unique(array_map('intval', $this->rbacreview->getGlobalRoles()));
+		sort($ids);
+
+		$roles = [];
+		foreach ($ids as $id) {
+			if ($id > 0) {
+				$roles[] = $this->createRoleFromIliasRoleId($id, true);
+			}
+		}
+
+		return $roles;
 	}
 
 	public function getAllPermissions() {

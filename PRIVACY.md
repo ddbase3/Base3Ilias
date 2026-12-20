@@ -147,7 +147,7 @@ The usermanager adapter does not write native ILIAS users or role assignments: i
 
 Discoverable `IGroup` and `IUserCriterion` implementations add BASE3-only groups and optional role/user/email-domain membership criteria. The framework provides `anonymous` and `authenticated`; Base3Ilias provides `administration`, `testing` and `presentation`, while the optional QualitusIlias project plugin provides `development`. This does not create additional identities or a separate membership store. These groups do not change native ILIAS user roles or RBAC. Alongside code groups, administrators may create, describe and delete custom BASE3 group DTOs. The ILIAS-backed `ISettingsStore` dataset `base3ilias/groups` contains custom group names/descriptions, user/role IDs and configured membership criterion expressions. Legacy `assignments` were converted by the versioned `Migration001ConvertGroupAssignments`; the runtime does not rewrite old settings.
 
-Feature audiences are stored by `Base3IliasFeatureConfiguration` in the single `base3_authorization_features/catalog` dataset. The new immutable `Migration001ConvertFeatureGrants` converts previous group-name `grants` lists to `rules` expressions. Rules may contain BASE3 group names, ILIAS user IDs, role-based criteria, configured domains such as `qualitus.de`, or other plugin-specific criterion configuration. Feature and group settings may thereby identify individuals or groups of people. The host stores the rules, not a separate BASE3 permission database. Removing a custom group deletes its active settings record only when there is no feature/default reference; historic backups, logs, and native ILIAS users/roles are unaffected. Deletion and corrections of user IDs or domain rules are performed by authorized administrators through the two admin displays. Settings have no source-verified automatic retention period; ILIAS operators control access, retention, backups, deletion and privacy notices.
+Feature audiences are stored by the shared Core AudienceCatalog in the single `base3_authorization_features/catalog` dataset. The new immutable `Migration001ConvertFeatureGrants` converts previous group-name `grants` lists to `rules` expressions. Rules may contain BASE3 group names, ILIAS user IDs, role-based criteria, configured domains such as `qualitus.de`, or other plugin-specific criterion configuration. Feature and group settings may thereby identify individuals or groups of people. The host stores the rules, not a separate BASE3 permission database. Removing a custom group deletes its active settings record only when there is no feature/default reference; historic backups, logs, and native ILIAS users/roles are unaffected. Deletion and corrections of user IDs or domain rules are performed by authorized administrators through the two admin displays. Settings have no source-verified automatic retention period; ILIAS operators control access, retention, backups, deletion and privacy notices.
 
 The group/feature forms use session-backed CSRF tokens, removed when the host session expires. The browser sends these forms directly to the ILIAS-hosted BASE3 endpoint over the existing authenticated connection, and no external recipient is introduced. The shared criterion editor renders labelled controls and AJAX feedback; host deployments remain responsible for testing assistive technologies and for their security/privacy obligations.
 
@@ -605,3 +605,14 @@ Classmap and constructor-cache artifacts remain in the existing client-local
 artifact directory. Interface discovery adds declaration names to the existing
 index, not a new data store or recipient. The shared writer applies the process umask before publication. Access remains
 restricted by the client-local artifact directory. No separate writer is added.
+
+The old group and feature configuration classes now only execute the historical
+migration conversions. Runtime group reads, feature checks and mailing recipient
+evaluation use the shared Core catalog over the same ILIAS data. Explicit feature
+checks (including background sending) resolve a verified ILIAS user ID to existing
+trusted identity and role data; no impersonation, new role grants, separate registry,
+or new recipient of this data is created. The operator's existing retention,
+deletion, access restrictions and privacy notices apply. User directory metadata
+can include inactive accounts as previously documented; the mailing's audience and
+channel selection remain authoritative. Native system/admin and development
+membership are required for administrative audience operations.

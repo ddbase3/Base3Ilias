@@ -18,16 +18,15 @@
 namespace Base3\Base3Ilias\Authorization;
 
 use Base3\CoreFoundation\Accesscontrol\Api\IAccesscontrol;
-use Base3\CoreFoundation\Api\IClassMap;
 use Base3\CoreFoundation\Authorization\Api\IAuthorizationService;
 use Base3\CoreFoundation\Authorization\Api\IFeature;
 use Base3\CoreFoundation\Authorization\Dto\AuthorizationDecision;
 use Base3\CoreFoundation\Authorization\Dto\AuthorizationRequest;
 use Base3\CoreFoundation\Logger\Api\ILogger;
-use Base3\Base3Ilias\Service\Base3IliasFeatureConfiguration;
+use Base3\Core\Usermanager\AudienceCatalog;
 use Base3\CoreFoundation\Usermanager\Api\IUsermanager;
 use Base3\CoreFoundation\Usermanager\Role;
-use Base3\Core\Usermanager\UserCriterionEvaluator;
+use Base3\CoreFoundation\Usermanager\User;
 use InvalidArgumentException;
 use ilRbacSystem;
 use Throwable;
@@ -43,14 +42,16 @@ final class Base3IliasAuthorizationService implements IAuthorizationService {
 	public function __construct(
 		private readonly IAccesscontrol $accesscontrol,
 		private readonly IUsermanager $usermanager,
-		private readonly IClassMap $classMap,
-		private readonly Base3IliasFeatureConfiguration $featureConfiguration,
-		private readonly UserCriterionEvaluator $criterionEvaluator,
+		private readonly AudienceCatalog $audiences,
 		private readonly ilRbacSystem $rbacSystem,
 		private readonly ILogger $logger
 	) {}
 
-	public function getDefaultAuthority(): string { return self::AUTHORITY; }
+	/* Implementation of IAuthorizationService */
+
+	public function getDefaultAuthority(): string {
+		return self::AUTHORITY;
+	}
 
 	public function decide(AuthorizationRequest $request): AuthorizationDecision {
 		if ($request->authority !== self::AUTHORITY) return AuthorizationDecision::indeterminate('unknown_authority');
@@ -124,6 +125,8 @@ final class Base3IliasAuthorizationService implements IAuthorizationService {
 		return $result;
 	}
 
+	/* Private methods */
+
 	private function resolveUserId(AuthorizationRequest $request): ?int {
 		if ($request->subject !== null) {
 			if ($request->subject->authority !== self::AUTHORITY || $request->subject->kind !== 'user') return null;
@@ -151,15 +154,26 @@ final class Base3IliasAuthorizationService implements IAuthorizationService {
 
 	private function decideFeature(AuthorizationRequest $request, int $userId): AuthorizationDecision {
 		if ($request->resource !== null) return AuthorizationDecision::deny('feature_is_global');
-		if (!$this->isCurrentUser($userId)) return AuthorizationDecision::deny('feature_subject_not_current');
 		$key = (string)$request->permission->scope . '/' . (string)$request->permission->permission;
 		$catalog = $this->featureCatalog();
 		if (!array_key_exists($key, $catalog)) return AuthorizationDecision::deny('unknown_feature_permission');
 		$feature = $catalog[$key];
 		if (!$feature instanceof IFeature) return AuthorizationDecision::indeterminate('duplicate_feature_permission');
-		$groups = array_map(static fn($group): string => (string)$group->name, $this->usermanager->getGroups());
-		$audience = $this->featureConfiguration->getAudience($feature);
-		$allowed = $this->criterionEvaluator->matches($this->usermanager->getUser(), $audience, $groups);
+		if ($request->subject !== null && (string)$request->subject->id !== (string)$userId) {
+			return AuthorizationDecision::deny('unknown_subject');
+		}
+
+		$user = $request->subject === null
+			? $this->usermanager->getUser()
+			: $this->usermanager->getUserById($userId);
+		$anonymousId = defined('ANONYMOUS_USER_ID') ? (int)ANONYMOUS_USER_ID : 13;
+		$anonymous = $request->subject === null && $user === null && $userId === $anonymousId;
+		if (!$anonymous && (!$user instanceof User || (string)$user->id !== (string)$userId)) {
+			return AuthorizationDecision::deny('unknown_subject');
+		}
+
+		$audience = $this->audiences->getFeatureAudience($feature);
+		$allowed = $this->audiences->matchesAudience($user, $audience);
 		return $allowed ? AuthorizationDecision::allow('base3_feature_audience') : AuthorizationDecision::deny('feature_audience_not_allowed');
 	}
 
@@ -167,7 +181,7 @@ final class Base3IliasAuthorizationService implements IAuthorizationService {
 	private function featureCatalog(): array {
 		if ($this->featurePermissions !== null) return $this->featurePermissions;
 		$catalog = [];
-		foreach ($this->classMap->getInstancesByInterface(IFeature::class) as $feature) {
+		foreach ($this->audiences->getFeatures() as $feature) {
 			if (!$feature instanceof IFeature) continue;
 			foreach ($feature->getPermissions() as $permission) {
 				if (!$permission instanceof \Base3\CoreFoundation\Usermanager\Permission) continue;
@@ -178,5 +192,4 @@ final class Base3IliasAuthorizationService implements IAuthorizationService {
 		}
 		return $this->featurePermissions = $catalog;
 	}
-
 }

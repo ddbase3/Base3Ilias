@@ -23,7 +23,9 @@ use Base3\Core\Usermanager\Criterion\Base3EmailDomainCriterion;
 use Base3\Core\Usermanager\Criterion\Base3UserIdCriterion;
 use Base3\Core\Usermanager\UserCriterionEvaluator;
 use Base3\Base3Ilias\Criterion\Base3IliasRoleCriterion;
-use Base3\Base3Ilias\Service\Base3IliasAudienceEditor;
+use Base3\ClientStack\Service\AudienceEditor;
+use Base3\CoreFoundation\Usermanager\Api\IUsermanager;
+use Base3\CoreFoundation\Usermanager\Role;
 use PHPUnit\Framework\TestCase;
 
 final class Base3IliasAudienceEditorTest extends TestCase {
@@ -76,8 +78,8 @@ final class Base3IliasAudienceEditorTest extends TestCase {
 			new \stdClass(),
 			new Base3EmailDomainCriterion()
 		]);
-		$rbac = $this->createMock(\ilRbacReview::class);
-		$editor = new Base3IliasAudienceEditor($map, new UserCriterionEvaluator($map), $rbac);
+		$users = $this->createMock(IUsermanager::class);
+		$editor = new AudienceEditor($map, new UserCriterionEvaluator($map), $users, 'base3iliasrolecriterion');
 		$options = $editor->getCriteria();
 		self::assertSame(['base3emaildomaincriterion', 'base3useridcriterion'], array_column($options, 'name'));
 		self::assertIsArray($options[0]['schema']);
@@ -90,8 +92,8 @@ final class Base3IliasAudienceEditorTest extends TestCase {
 			new \Base3\Core\Usermanager\Criterion\Base3UserIdCriterion(),
 			new \Base3\Core\Usermanager\Criterion\Base3UserIdCriterion()
 		]);
-		$rbac = $this->createMock(\ilRbacReview::class);
-		$editor = new Base3IliasAudienceEditor($map, new UserCriterionEvaluator($map), $rbac);
+		$users = $this->createMock(IUsermanager::class);
+		$editor = new AudienceEditor($map, new UserCriterionEvaluator($map), $users, 'base3iliasrolecriterion');
 		$this->expectException(\InvalidArgumentException::class);
 		$this->expectExceptionMessage('Duplicate BASE3 criterion.');
 		$editor->getCriteria();
@@ -99,9 +101,9 @@ final class Base3IliasAudienceEditorTest extends TestCase {
 
 	public function testRoleOptionsDiscardNonPositiveNativeRoleIds(): void {
 		$map = $this->createMock(IClassMap::class);
-		$rbac = $this->createMock(\ilRbacReview::class);
-		$rbac->method('getGlobalRoles')->willReturn([0, -5, 0]);
-		$editor = new Base3IliasAudienceEditor($map, new UserCriterionEvaluator($map), $rbac);
+		$users = $this->createMock(IUsermanager::class);
+		$users->method('getAllRoles')->willReturn([Role::fromArray(['id' => 0]), Role::fromArray(['id' => -5])]);
+		$editor = new AudienceEditor($map, new UserCriterionEvaluator($map), $users, 'base3iliasrolecriterion');
 		self::assertSame([], $editor->getRoleOptions());
 	}
 
@@ -155,7 +157,7 @@ final class Base3IliasAudienceEditorTest extends TestCase {
 
 	public function testRoleAssignmentsAreRejectedWhenNotAllowed(): void {
 		$this->expectException(\InvalidArgumentException::class);
-		$this->expectExceptionMessage('Native roles are not allowed');
+		$this->expectExceptionMessage('Native roles are not available in this audience');
 		$this->editor()->parse([['kind' => 'role', 'value' => '42']], null, false);
 	}
 
@@ -204,7 +206,7 @@ final class Base3IliasAudienceEditorTest extends TestCase {
 		}
 	}
 
-	private function editor(): Base3IliasAudienceEditor {
+	private function editor(): AudienceEditor {
 		$map = $this->createMock(IClassMap::class);
 		$translation = $this->createStub(ITranslation::class);
 		$map->method('getInstanceByInterfaceName')->willReturnCallback(static function(string $interface, string $name) use ($translation) {
@@ -215,8 +217,8 @@ final class Base3IliasAudienceEditorTest extends TestCase {
 				default => null
 			};
 		});
-		$rbac = $this->createMock(\ilRbacReview::class);
-		$rbac->method('getGlobalRoles')->willReturn([]);
-		return new Base3IliasAudienceEditor($map, new UserCriterionEvaluator($map), $rbac);
+		$users = $this->createMock(IUsermanager::class);
+		$users->method('getAllRoles')->willReturn([]);
+		return new AudienceEditor($map, new UserCriterionEvaluator($map), $users, 'base3iliasrolecriterion');
 	}
 }

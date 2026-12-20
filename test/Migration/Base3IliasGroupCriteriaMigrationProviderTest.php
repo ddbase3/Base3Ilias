@@ -19,10 +19,8 @@ namespace Base3\Base3Ilias\Test\Migration;
 
 use Base3\CoreFoundation\Api\IClassMap;
 use Base3\CoreFoundation\Settings\Api\ISettingsStore;
-use Base3\Core\Usermanager\UserCriterionEvaluator;
 use Base3\Base3Ilias\Migration\Base3IliasGroupCriteriaMigrationProvider;
 use Base3\Base3Ilias\Migration\Migration001ConvertGroupAssignments;
-use Base3\Base3Ilias\Service\Base3IliasFeatureConfiguration;
 use Base3\Base3Ilias\Service\Base3IliasGroupConfiguration;
 use PHPUnit\Framework\TestCase;
 
@@ -41,9 +39,7 @@ final class Base3IliasGroupCriteriaMigrationProviderTest extends TestCase {
 		]);
 		$store->expects(self::once())->method('save');
 		$map = $this->createMock(IClassMap::class);
-		$evaluator = new UserCriterionEvaluator($map);
-		$features = new Base3IliasFeatureConfiguration($store, $evaluator, $map);
-		$config = new Base3IliasGroupConfiguration($store, $map, $evaluator, $features);
+		$config = new Base3IliasGroupConfiguration($store);
 		$provider = new Base3IliasGroupCriteriaMigrationProvider($config);
 		self::assertSame('base3iliasgroupcriteriamigrationprovider', $provider::getName());
 		self::assertTrue($provider->isActive());

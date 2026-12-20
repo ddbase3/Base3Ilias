@@ -19,7 +19,6 @@ namespace Base3\Base3Ilias\Test\Migration;
 
 use Base3\CoreFoundation\Api\IClassMap;
 use Base3\CoreFoundation\Settings\Api\ISettingsStore;
-use Base3\Core\Usermanager\UserCriterionEvaluator;
 use Base3\Base3Ilias\Migration\Base3IliasFeatureAudienceMigrationProvider;
 use Base3\Base3Ilias\Migration\Migration001ConvertFeatureGrants;
 use Base3\Base3Ilias\Service\Base3IliasFeatureConfiguration;
@@ -35,7 +34,7 @@ final class Base3IliasFeatureAudienceMigrationProviderTest extends TestCase {
 		]);
 		$store->expects(self::once())->method('save');
 		$map = $this->createMock(IClassMap::class);
-		$config = new Base3IliasFeatureConfiguration($store, new UserCriterionEvaluator($map), $map);
+		$config = new Base3IliasFeatureConfiguration($store);
 		$provider = new Base3IliasFeatureAudienceMigrationProvider($config);
 		self::assertSame('base3iliasfeatureaudiencemigrationprovider', $provider::getName());
 		self::assertTrue($provider->isActive());

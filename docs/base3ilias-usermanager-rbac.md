@@ -16,7 +16,7 @@ BASE3. `decideMany()` preloads the native RBAC permission cache when possible.
 Native `system/admin` maps to membership in ILIAS's system administrator role.
 BASE3 `feature` permissions are separate from native object operations: their
 host-managed allowed-group settings are read through one
-`Base3IliasFeatureConfiguration`. A plugin declares an `IFeature`; the runtime
+shared Core AudienceCatalog. A plugin declares an `IFeature`; the runtime
 checks it through the same single `IAuthorizationService` as native scopes.
 
 ```php
@@ -74,3 +74,9 @@ erasure policy. Native permission APIs and preload caches perform hierarchy and 
 checks; large ILIAS repository queries must use native permission-aware data sources,
 not collect all entries and filter in PHP. Do not cache an authorization decision
 beyond host invalidation guarantees. See the ILIAS module `PRIVACY.md`.
+
+The shared Core catalog evaluates both current and verified explicit native user
+subjects. The ILIAS usermanager's getGroups() uses the same catalog; getAllRoles()
+enumerates native global roles for editor metadata, while getRoles() and explicit
+getUserById() continue using effective assigned roles. Native ILIAS repository
+permission checks retain their original RBAC implementation.

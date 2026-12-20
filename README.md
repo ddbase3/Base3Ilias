@@ -247,7 +247,7 @@ in that plugin **before** restricting the UI.
 
 ## Shared Groups and Features interfaces
 
-The ILIAS admin navigation now points to the reusable `ClientStack` displays `authorizationgroupsdisplay` and `authorizationfeaturesdisplay`. `Base3IliasAudienceAdministrationAdapter` keeps the native `system/admin` and BASE3 `development` safety boundaries and delegates unchanged to the existing `Base3IliasGroupConfiguration`, `Base3IliasFeatureConfiguration` and `Base3IliasAudienceEditor`. All stored group and feature keys are unchanged. Native ILIAS RBAC is not modified.
+The ILIAS admin navigation now points to the reusable `ClientStack` displays `authorizationgroupsdisplay` and `authorizationfeaturesdisplay`. `Base3IliasAudienceAdministrationAdapter` keeps the native `system/admin` and BASE3 `development` safety boundaries and delegates to Core AudienceCatalog and ClientStack IAudienceEditor. The two previous configuration classes remain only as immutable migration dependencies; their runtime catalog methods are removed. All stored group and feature keys are unchanged. Native ILIAS RBAC is not modified.
 
 The native ILIAS role criterion owns its localized schema and role-ID field
 titles in `lang/Criterion/{en,de}.ini`, using the existing
@@ -422,3 +422,11 @@ The shared atomic cache writer applies ordinary file creation permissions before
 publication. CLI and web users can share artifacts when the deployment directory
 permissions and process umask permit access. Existing owner-only artifacts must
 be repaired once by the deployment administrator.
+
+Feature checks for explicitly addressed users resolve the exact native user through
+IUsermanager, using the same logical audience as current-user checks. The worker
+does not impersonate a logged-in user. Missing users, mismatched IDs, unsupported
+subjects, unknown feature permissions, unavailable data and withdrawn audiences do
+not allow access. Native repository RBAC and system administration remain unchanged.
+The ILIAS audience editor obtains global role suggestions through the existing
+IUsermanager; local role IDs remain valid. No Base3Backend installation is required.

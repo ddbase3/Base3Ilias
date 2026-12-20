@@ -17,8 +17,11 @@
 
 namespace Base3\Base3Ilias\Service;
 
-use Base3\CoreFoundation\Api\IClassMap;
-use Base3\CoreFoundation\Authorization\Api\IFeature;
+use Base3\Core\Usermanager\AudienceCatalog;
+use Base3\CoreFoundation\Authorization\Api\IAuthorizationService;
+use Base3\CoreFoundation\Authorization\Dto\AuthorizationRequest;
+use Base3\CoreFoundation\Usermanager\Permission;
+use Base3\UiFoundation\Api\IAudienceEditor;
 use Base3\CoreFoundation\Usermanager\Api\IUsermanager;
 use InvalidArgumentException;
 use RuntimeException;
@@ -28,14 +31,22 @@ use Base3\UiFoundation\Api\IAuthorizationAudienceAdministrationService;
 final class Base3IliasAudienceAdministrationAdapter implements IAuthorizationAudienceAdministrationService {
 
 	public function __construct(
-		private readonly Base3IliasGroupConfiguration $groups,
-		private readonly Base3IliasFeatureConfiguration $features,
-		private readonly Base3IliasAudienceEditor $audiences,
-		private readonly IClassMap $classMap,
-		private readonly IUsermanager $usermanager
+		private readonly AudienceCatalog $catalog,
+		private readonly IAudienceEditor $audiences,
+		private readonly IUsermanager $usermanager,
+		private readonly IAuthorizationService $authorization
 	) {}
 
+	/* Implementation of IAuthorizationAudienceAdministrationService */
+
 	public function assertCanAdminister(): void {
+		if (!$this->authorization->decide(new AuthorizationRequest(
+			$this->authorization->getDefaultAuthority(),
+			Permission::for('system', 'admin')
+		))->isAllowed()) {
+			throw new RuntimeException('Native ILIAS administration required.');
+		}
+
 		foreach ($this->usermanager->getGroups() as $group) {
 			if ((string)$group->name === 'development') return;
 		}
@@ -45,7 +56,7 @@ final class Base3IliasAudienceAdministrationAdapter implements IAuthorizationAud
 	public function getGroupView(): array {
 		$this->assertCanAdminister();
 		$entries = [];
-		foreach ($this->groups->getEntries() as $entry) {
+		foreach ($this->catalog->getGroupEntries() as $entry) {
 			$entries[] = [
 				'name' => (string)$entry['group']->name,
 				'description' => (string)$entry['group']->info,
@@ -58,7 +69,7 @@ final class Base3IliasAudienceAdministrationAdapter implements IAuthorizationAud
 		}
 		return [
 			'entries' => $entries,
-			'defaultGroup' => (string)($this->groups->get()['default_group'] ?? ''),
+			'defaultGroup' => $this->catalog->getDefaultGroup(),
 			'criterionOptions' => $this->audiences->getCriteria(),
 			'roleOptions' => $this->audiences->getRoleOptions(),
 			'roleHint' => 'ILIAS role IDs, including local roles, are accepted.'
@@ -68,29 +79,29 @@ final class Base3IliasAudienceAdministrationAdapter implements IAuthorizationAud
 	public function replaceGroupRules(array $rows, string $defaultGroup): void {
 		$this->assertCanAdminister();
 		$known = [];
-		foreach ($this->groups->getEntries() as $entry) if ($entry['editable']) $known[(string)$entry['group']->name] = true;
+		foreach ($this->catalog->getGroupEntries() as $entry) if ($entry['editable']) $known[(string)$entry['group']->name] = true;
 		foreach ($rows as $name => $rules) {
 			if (!isset($known[$name]) || !is_array($rules)) throw new InvalidArgumentException('Unknown or locked group.');
 		}
 		$expressions = [];
 		foreach ($known as $name => $unused) $expressions[$name] = $this->audiences->parse($rows[$name] ?? [], null, true);
-		$this->groups->replaceAll($expressions, $defaultGroup);
+		$this->catalog->replaceGroups($expressions, $defaultGroup);
 	}
 
 	public function createGroup(string $name, string $description): void {
 		$this->assertCanAdminister();
-		$this->groups->create($name, $description);
+		$this->catalog->createGroup($name, $description);
 	}
 
 	public function removeGroup(string $name): void {
 		$this->assertCanAdminister();
-		$this->groups->remove($name);
+		$this->catalog->removeGroup($name);
 	}
 
 	public function getFeatureView(): array {
 		$this->assertCanAdminister();
-		$catalog = $this->catalog();
-		$groups = array_map(static fn($group): string => (string)$group->name, $this->groups->getGroups());
+		$catalog = $this->catalog->getFeatures();
+		$groups = $this->catalog->groupNames();
 		$rows = [];
 		foreach ($catalog as $feature) {
 			$permissions = [];
@@ -100,7 +111,7 @@ final class Base3IliasAudienceAdministrationAdapter implements IAuthorizationAud
 				'label' => $feature->getLabel(),
 				'description' => $feature->getDescription(),
 				'permissions' => $permissions,
-				'rules' => $this->audiences->describe($this->features->getAudience($feature))
+				'rules' => $this->audiences->describe($this->catalog->getFeatureAudience($feature))
 			];
 		}
 		return [
@@ -114,8 +125,8 @@ final class Base3IliasAudienceAdministrationAdapter implements IAuthorizationAud
 
 	public function replaceFeatureRules(array $rows): void {
 		$this->assertCanAdminister();
-		$catalog = $this->catalog();
-		$groups = array_map(static fn($group): string => (string)$group->name, $this->groups->getGroups());
+		$catalog = $this->catalog->getFeatures();
+		$groups = $this->catalog->groupNames();
 		foreach ($rows as $name => $rules) {
 			if (!isset($catalog[$name]) || !is_array($rules)) throw new InvalidArgumentException('Unknown feature.');
 		}
@@ -123,19 +134,6 @@ final class Base3IliasAudienceAdministrationAdapter implements IAuthorizationAud
 		foreach ($catalog as $name => $feature) {
 			$expressions[$name] = $this->audiences->parse($rows[$name] ?? [], $groups, true);
 		}
-		$this->features->replaceAll($expressions, $groups);
-	}
-
-	/** @return array<string,IFeature> */
-	private function catalog(): array {
-		$features = [];
-		foreach ($this->classMap->getInstancesByInterface(IFeature::class) as $feature) {
-			if (!$feature instanceof IFeature) continue;
-			$name = $feature::getName();
-			if (isset($features[$name])) throw new InvalidArgumentException('Duplicate BASE3 feature.');
-			$features[$name] = $feature;
-		}
-		ksort($features);
-		return $features;
+		$this->catalog->replaceFeatures($expressions);
 	}
 }

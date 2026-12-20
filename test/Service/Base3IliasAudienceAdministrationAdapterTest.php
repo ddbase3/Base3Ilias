@@ -30,9 +30,10 @@ use Base3\Core\Usermanager\Criterion\Base3EmailDomainCriterion;
 use Base3\Base3Ilias\Group\Base3IliasAdministrationGroup;
 use Base3\Base3Ilias\Group\Base3IliasPresentationGroup;
 use Base3\Base3Ilias\Service\Base3IliasAudienceAdministrationAdapter;
-use Base3\Base3Ilias\Service\Base3IliasAudienceEditor;
-use Base3\Base3Ilias\Service\Base3IliasFeatureConfiguration;
-use Base3\Base3Ilias\Service\Base3IliasGroupConfiguration;
+use Base3\ClientStack\Service\AudienceEditor;
+use Base3\Core\Usermanager\AudienceCatalog;
+use Base3\CoreFoundation\Authorization\Api\IAuthorizationService;
+use Base3\CoreFoundation\Authorization\Dto\AuthorizationDecision;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use RuntimeException;
@@ -188,7 +189,7 @@ final class Base3IliasAudienceAdministrationAdapterTest extends TestCase {
 			new Base3IliasServiceFeatureFixture(), new Base3IliasServiceFeatureFixture()
 		]);
 		$this->expectException(\InvalidArgumentException::class);
-		$this->expectExceptionMessage('Duplicate BASE3 feature.');
+		$this->expectExceptionMessage('Duplicate BASE3 feature name.');
 		$adapter->getFeatureView();
 	}
 
@@ -223,25 +224,35 @@ final class Base3IliasAudienceAdministrationAdapterTest extends TestCase {
 			};
 		});
 		$evaluator = new UserCriterionEvaluator($map);
-		$features = new Base3IliasFeatureConfiguration($store, $evaluator, $map);
-		$groups = new Base3IliasGroupConfiguration($store, $map, $evaluator, $features);
-		$rbac = $this->createMock(\ilRbacReview::class);
-		$rbac->method('getGlobalRoles')->willReturn([]);
-		$editor = new Base3IliasAudienceEditor($map, $evaluator, $rbac);
+		$catalog = new AudienceCatalog($store, $map, $evaluator, 'base3ilias', 'groups', 'base3_authorization_features', 'catalog', ['managed', 'code']);
 		$usermanager = $this->createMock(IUsermanager::class);
 		$usermanager->method('getGroups')->willReturn([$this->group('development')]);
-		return new Base3IliasAudienceAdministrationAdapter($groups, $features, $editor, $map, $usermanager);
+		$usermanager->method('getAllRoles')->willReturn([]);
+		$editor = new AudienceEditor($map, $evaluator, $usermanager, 'base3iliasrolecriterion');
+		return new Base3IliasAudienceAdministrationAdapter($catalog, $editor, $usermanager, $this->authority(true));
 	}
 
-	private function adapter(IUsermanager $usermanager): Base3IliasAudienceAdministrationAdapter {
+	private function adapter(IUsermanager $usermanager, bool $nativeAdmin = true): Base3IliasAudienceAdministrationAdapter {
 		$store = $this->createMock(ISettingsStore::class);
 		$map = $this->createMock(IClassMap::class);
 		$evaluator = new UserCriterionEvaluator($map);
-		$features = new Base3IliasFeatureConfiguration($store, $evaluator, $map);
-		$groups = new Base3IliasGroupConfiguration($store, $map, $evaluator, $features);
-		// The editor is not invoked by assertCanAdminister or the denied mutation.
-		$unusedEditor = (new ReflectionClass(Base3IliasAudienceEditor::class))->newInstanceWithoutConstructor();
-		return new Base3IliasAudienceAdministrationAdapter($groups, $features, $unusedEditor, $map, $usermanager);
+		$catalog = new AudienceCatalog($store, $map, $evaluator, 'base3ilias', 'groups', 'base3_authorization_features', 'catalog', ['managed', 'code']);
+		$editor = new AudienceEditor($map, $evaluator, $usermanager, 'base3iliasrolecriterion');
+		return new Base3IliasAudienceAdministrationAdapter($catalog, $editor, $usermanager, $this->authority($nativeAdmin));
+	}
+
+	public function testDevelopmentMembershipCannotBypassNativeAdministration(): void {
+		$users = $this->createMock(IUsermanager::class);
+		$users->method('getGroups')->willReturn([$this->group('development')]);
+		$this->expectException(\RuntimeException::class);
+		$this->adapter($users, false)->createGroup('marketing', 'Marketing');
+	}
+
+	private function authority(bool $allowed): IAuthorizationService {
+		$authority = $this->createMock(IAuthorizationService::class);
+		$authority->method('getDefaultAuthority')->willReturn('ilias');
+		$authority->method('decide')->willReturn($allowed ? AuthorizationDecision::allow('test') : AuthorizationDecision::deny('test'));
+		return $authority;
 	}
 
 	private function group(string $name): Group {

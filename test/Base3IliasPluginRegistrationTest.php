@@ -43,7 +43,8 @@ use Base3\Base3Ilias\Base3\Base3IliasManagedFileStorageService;
 use Base3\Base3Ilias\Base3\Base3IliasRichTextEditorDisplay;
 use Base3\Base3Ilias\Base3IliasPlugin;
 use Base3\Base3Ilias\Service\Base3IliasAudienceAdministrationAdapter;
-use Base3\Base3Ilias\Service\Base3IliasAudienceEditor;
+use Base3\Core\Usermanager\AudienceCatalog;
+use Base3\UiFoundation\Api\IAudienceEditor;
 use Base3\Base3Ilias\Service\Base3IliasFeatureConfiguration;
 use Base3\Base3Ilias\Service\Base3IliasGroupConfiguration;
 use ILIAS\DI\Container as IliasContainer;
@@ -79,7 +80,7 @@ final class Base3IliasPluginRegistrationTest extends TestCase {
 			IAuthorizationAudienceAdministrationService::class,
 			Base3IliasFeatureConfiguration::class,
 			Base3IliasGroupConfiguration::class,
-			Base3IliasAudienceEditor::class,
+			AudienceCatalog::class,
 			IMvcView::class,
 			IAssetResolver::class,
 			IRichTextEditorDisplay::class,
@@ -90,6 +91,38 @@ final class Base3IliasPluginRegistrationTest extends TestCase {
 			self::assertInstanceOf(\Closure::class, $entries[$name][0], $name);
 		}
 		self::assertGreaterThan(35, count($entries));
+		self::assertSame(['base3iliasrolecriterion', IContainer::PARAMETER], $entries[IAudienceEditor::ROLE_CRITERION_PARAMETER]);
+		self::assertArrayNotHasKey(IAudienceEditor::class, $entries);
+		self::assertArrayNotHasKey(\Base3\Core\Usermanager\UserCriterionEvaluator::class, $entries);
+	}
+
+	public function testCatalogFactoryUsesExistingIliasAddressesInBothRegistrationOrders(): void {
+		$entries = $this->registrations();
+		foreach ([true, false] as $coreFirst) {
+			$container = new \Base3\Core\ServiceLocator();
+			$store = $this->createMock(ISettingsStore::class);
+			$store->method('get')->willReturnCallback(static fn(string $group, string $key): array => match ([$group, $key]) {
+				['base3ilias', 'groups'] => ['default_group' => 'presentation'],
+				['base3_authorization_features', 'catalog'] => ['rules' => ['example' => []]],
+				default => throw new \RuntimeException('Incorrect dataset')
+			});
+			$store->expects(self::never())->method('set');
+			$map = $this->createStub(\Base3\CoreFoundation\Api\IClassMap::class);
+			$container->set(ISettingsStore::class, $store, IContainer::SHARED);
+			$container->set(\Base3\CoreFoundation\Api\IClassMap::class, $map, IContainer::SHARED);
+			$core = new \Base3\Core\CorePlugin($container);
+			if ($coreFirst) {
+				$core->init();
+			}
+			$container->set(AudienceCatalog::class, ...$entries[AudienceCatalog::class]);
+			if (!$coreFirst) {
+				$core->init();
+			}
+			$catalog = $container->get(\Base3\CoreFoundation\Usermanager\Api\IAudienceCatalog::class);
+			self::assertSame($container->get(AudienceCatalog::class), $catalog);
+			self::assertSame('presentation', $catalog->getDefaultGroup());
+			self::assertSame(['example' => []], $catalog->getFeatureOverrides());
+		}
 	}
 
 	public function testRegistersCorrectAliasesInsteadOfCompetingServices(): void {

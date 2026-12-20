@@ -25,7 +25,8 @@ use Base3\Base3Ilias\Authorization\Base3IliasAuthorizationService;
 use Base3\Base3Ilias\Authorization\Base3IliasAuthorizationAdministrationService;
 use Base3\Base3Ilias\Service\Base3IliasGroupConfiguration;
 use Base3\Base3Ilias\Service\Base3IliasFeatureConfiguration;
-use Base3\Base3Ilias\Service\Base3IliasAudienceEditor;
+use Base3\Core\Usermanager\AudienceCatalog;
+use Base3\UiFoundation\Api\IAudienceEditor;
 use Base3\Base3Ilias\Service\Base3IliasAudienceAdministrationAdapter;
 use Base3\UiFoundation\Api\IAuthorizationAudienceAdministrationService;
 use Base3\CoreFoundation\Api\IClassMap;
@@ -155,30 +156,39 @@ class Base3IliasPlugin implements IPlugin {
 				new SessionMiddleware($c->get(ISession::class)),
 				new AccesscontrolMiddleware($c->get(IAccesscontrol::class))
 			])
-			->set(Base3IliasFeatureConfiguration::class, fn($c) => new Base3IliasFeatureConfiguration($c->get(ISettingsStore::class), $c->get(UserCriterionEvaluator::class), $c->get(IClassMap::class)), IContainer::SHARED)
-			->set(UserCriterionEvaluator::class, fn($c) => new UserCriterionEvaluator($c->get(IClassMap::class)), IContainer::SHARED)
-			->set(Base3IliasAudienceEditor::class, fn($c) => new Base3IliasAudienceEditor($c->get(IClassMap::class), $c->get(UserCriterionEvaluator::class), $c->get(Container::class)->rbac()->review()), IContainer::SHARED)
-			->set(Base3IliasGroupConfiguration::class, fn($c) => new Base3IliasGroupConfiguration($c->get(ISettingsStore::class), $c->get(IClassMap::class), $c->get(UserCriterionEvaluator::class), $c->get(Base3IliasFeatureConfiguration::class)), IContainer::SHARED)
-			->set(IAuthorizationAudienceAdministrationService::class, fn($c) => new Base3IliasAudienceAdministrationAdapter(
-				$c->get(Base3IliasGroupConfiguration::class),
-				$c->get(Base3IliasFeatureConfiguration::class),
-				$c->get(Base3IliasAudienceEditor::class),
+			->set(Base3IliasFeatureConfiguration::class, fn($c) => new Base3IliasFeatureConfiguration(
+				$c->get(ISettingsStore::class)
+			), IContainer::SHARED)
+			->set(Base3IliasGroupConfiguration::class, fn($c) => new Base3IliasGroupConfiguration(
+				$c->get(ISettingsStore::class)
+			), IContainer::SHARED)
+			->set(AudienceCatalog::class, fn($c) => new AudienceCatalog(
+				$c->get(ISettingsStore::class),
 				$c->get(IClassMap::class),
-				$c->get(IUsermanager::class)
+				$c->get(UserCriterionEvaluator::class),
+				Base3IliasGroupConfiguration::SETTINGS_GROUP,
+				Base3IliasGroupConfiguration::SETTINGS_NAME,
+				Base3IliasFeatureConfiguration::SETTINGS_GROUP,
+				Base3IliasFeatureConfiguration::SETTINGS_NAME,
+				['managed', 'code']
+			), IContainer::SHARED)
+			->set(IAudienceEditor::ROLE_CRITERION_PARAMETER, 'base3iliasrolecriterion', IContainer::PARAMETER)
+			->set(IAuthorizationAudienceAdministrationService::class, fn($c) => new Base3IliasAudienceAdministrationAdapter(
+				$c->get(AudienceCatalog::class),
+				$c->get(IAudienceEditor::class),
+				$c->get(IUsermanager::class),
+				$c->get(IAuthorizationService::class)
 			), IContainer::SHARED)
 			->set(IUsermanager::class, fn($c) => new Base3IliasUsermanager(
 				$c->get(IAccesscontrol::class),
 				$c->get(Container::class)->rbac()->review(),
-				$c->get(UserCriterionEvaluator::class),
-				$c->get(Base3IliasGroupConfiguration::class),
+				$c->get(AudienceCatalog::class),
 				$c->get(Container::class)->database()
 			), IContainer::SHARED)
 			->set(IAuthorizationService::class, fn($c) => new Base3IliasAuthorizationService(
 				$c->get(IAccesscontrol::class),
 				$c->get(IUsermanager::class),
-				$c->get(IClassMap::class),
-				$c->get(Base3IliasFeatureConfiguration::class),
-				$c->get(UserCriterionEvaluator::class),
+				$c->get(AudienceCatalog::class),
 				$c->get(Container::class)->rbac()->system(),
 				$c->get(ILogger::class)
 			), IContainer::SHARED)
