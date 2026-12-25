@@ -17,7 +17,7 @@
 
 namespace Base3\Base3Ilias\Base3;
 
-use Base3\CoreFoundation\Database\Api\IDatabase;
+use Base3\CoreFoundation\Database\Base\AbstractDatabase;
 use ilDBPdoInterface;
 
 /**
@@ -26,8 +26,9 @@ use ilDBPdoInterface;
  * Adapter that maps the BASE3 IDatabase interface to the ILIAS PDO database service (ilDBPdoInterface).
  *
  * Notes / limitations:
- * - ILIAS manages the database connection lifecycle via DIC; connect() validates availability and
- *   disconnect() is a no-op.
+ * - ILIAS owns the shared PDO service. Only a proven lost connection may be
+ *   reopened through that service before new work, never within a scope or transaction.
+ *   disconnect() detaches this adapter without closing the host's connection.
  * - affectedRows() contains the result of the latest nonQuery() call.
  * - insertId() captures the native PDO insert ID immediately after manipulate(). The MySQL/MariaDB
  *   driver reports 0 for statements that do not produce an insert ID. No extra SQL is executed.
@@ -39,7 +40,10 @@ use ilDBPdoInterface;
  * - Transaction callers must use transactional tables and must not issue implicit-commit statements
  *   or mix native transaction control with the adapter. Failures are exposed as exceptions.
  */
-class Base3IliasDatabase implements IDatabase {
+class Base3IliasDatabase extends AbstractDatabase {
+
+	private const LOST_CONNECTION_CODES = [2006, 2013, 2055, 4031];
+	private const PROBE_IDLE_SECONDS = 1.0;
 
 	/**
 	 * @var ilDBPdoInterface|null
@@ -50,12 +54,16 @@ class Base3IliasDatabase implements IDatabase {
 	private int|string $lastInsertId = 0;
 	private ?\Throwable $lastError = null;
 	private bool $transactionActive = false;
+	private bool $attached = true;
+	private bool $connectionLost = false;
+	private float $lastActivity = 0.0;
 
 	public function __construct() {
 		global $DIC;
 
 		if($DIC !== null && $DIC->database() !== null) {
 			$this->db = $DIC->database();
+			$this->lastActivity = hrtime(true) / 1e9;
 		}
 	}
 
@@ -71,12 +79,20 @@ class Base3IliasDatabase implements IDatabase {
 	}
 
 	public function connected(): bool {
-		return $this->db !== null;
+		return $this->db !== null && $this->attached && !$this->connectionLost;
 	}
 
 	public function disconnect(): void {
-		// ILIAS manages the DB connection lifecycle via DIC.
-		// Closing the shared connection here would affect the complete request.
+		if($this->connectionScopeDepth > 0 || $this->transactionActive) {
+			throw new \RuntimeException('Cannot detach a pinned ILIAS database connection.');
+		}
+		// The native connection remains owned by ILIAS.
+		$this->attached = false;
+	}
+
+	/** @inheritDoc */
+	public function withConnectionScope(callable $work): mixed {
+		return $this->runConnectionScope($work);
 	}
 
 	public function beginTransaction(): void {
@@ -105,7 +121,7 @@ class Base3IliasDatabase implements IDatabase {
 		$this->clearError();
 
 		try {
-			$this->requireDb();
+			$this->requireDb(false);
 
 			if(!$this->transactionActive) {
 				throw new \RuntimeException('No BASE3 database transaction is active.');
@@ -123,7 +139,7 @@ class Base3IliasDatabase implements IDatabase {
 		$this->clearError();
 
 		try {
-			$this->requireDb();
+			$this->requireDb(false);
 
 			if(!$this->transactionActive) {
 				throw new \RuntimeException('No BASE3 database transaction is active.');
@@ -133,6 +149,9 @@ class Base3IliasDatabase implements IDatabase {
 			$this->transactionActive = false;
 		} catch(\Throwable $error) {
 			$this->rememberError($error);
+			// A proven lost connection no longer owns a server transaction.
+			// This rollback still fails; only later independent work may reconnect.
+			if($this->connectionLost) $this->transactionActive = false;
 			throw $error;
 		}
 	}
@@ -294,11 +313,46 @@ class Base3IliasDatabase implements IDatabase {
 
 	private function rememberError(\Throwable $error): void {
 		$this->lastError = $error;
+		if($this->isConnectionLoss($error)) $this->connectionLost = true;
 	}
 
-	private function requireDb(): void {
+	private function isConnectionLoss(\Throwable $error): bool {
+		// ILIAS wraps PDOException as ilDatabaseException, retaining the cause.
+		for($cause = $error; $cause !== null; $cause = $cause->getPrevious()) {
+			$code = (string) $cause->getCode();
+			if(in_array((int) $code, self::LOST_CONNECTION_CODES, true) || str_starts_with($code, '08')) return true;
+			if($cause instanceof \PDOException && in_array((int) ($cause->errorInfo[1] ?? 0), self::LOST_CONNECTION_CODES, true)) return true;
+		}
+		return false;
+	}
+
+	private function requireDb(bool $allowReconnect = true): void {
 		if($this->db === null) {
 			throw new \RuntimeException('ILIAS database service is not available (DIC/database is null).');
 		}
+		if(!$allowReconnect || $this->transactionActive || $this->connectionScopeDepth > 0) {
+			if(!$this->connected()) throw new \RuntimeException('Pinned ILIAS database connection was lost.');
+			$this->lastActivity = hrtime(true) / 1e9;
+			return;
+		}
+
+		if(!$this->connectionLost && hrtime(true) / 1e9 - $this->lastActivity >= self::PROBE_IDLE_SECONDS) {
+			try {
+				// Probe only, never repeat an application statement.
+				$stmt = $this->db->query('SELECT 1');
+				$this->db->free($stmt);
+			} catch(\Throwable $error) {
+				if(!$this->isConnectionLoss($error)) throw $error;
+				$this->connectionLost = true;
+			}
+		}
+		if($this->connectionLost) {
+			// Native connect() constructs and initializes PDO on the shared service.
+			// The old connection is known lost; do not replace a healthy host handle.
+			if($this->db->connect() !== true) throw new \RuntimeException('ILIAS database reconnection failed.');
+			$this->connectionLost = false;
+		}
+		$this->attached = true;
+		$this->lastActivity = hrtime(true) / 1e9;
 	}
 }

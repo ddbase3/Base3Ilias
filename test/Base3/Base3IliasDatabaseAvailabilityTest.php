@@ -95,6 +95,14 @@ final class Base3IliasDatabaseAvailabilityTest extends TestCase {
 		self::assertFalse($adapter->isError());
 	}
 
+	public function testUnavailableConnectionDoesNotRunScopeCallback(): void {
+		$adapter = $this->disconnectedAdapter();
+		$this->expectException(RuntimeException::class);
+		$adapter->withConnectionScope(static function(): void {
+			self::fail('Callback ran without a native connection.');
+		});
+	}
+
 	private function disconnectedAdapter(): Base3IliasDatabase {
 		return (new ReflectionClass(Base3IliasDatabase::class))->newInstanceWithoutConstructor();
 	}

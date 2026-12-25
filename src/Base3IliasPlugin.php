@@ -148,7 +148,7 @@ class Base3IliasPlugin implements IPlugin {
 				IContainer::SHARED
 			)
 			->set('authentications', fn($c) => [ new Base3IliasAuth($c->get('ilAuthSession')) ], IContainer::SHARED | IContainer::NOOVERWRITE)
-			->set(ISession::class, fn() => new Base3IliasSession(), IContainer::SHARED)
+			->set(ISession::class, fn($c) => new Base3IliasSession($c->get(IDatabase::class)), IContainer::SHARED)
 			->set('session', ISession::class, IContainer::ALIAS)
 			->set(IAccesscontrol::class, fn($c) => new SelectedAccesscontrol($c->get('authentications')), IContainer::SHARED)
 			->set('accesscontrol', IAccesscontrol::class, IContainer::ALIAS)

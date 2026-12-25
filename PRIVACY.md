@@ -63,6 +63,35 @@ It does not destroy the complete ILIAS session and does not create a separate Ba
 
 The privacy impact of individual `base3_` session values depends on what consuming code stores under those keys.
 
+### Released ILIAS sessions and connection scopes
+
+For a long BASE3 request, the existing native ILIAS session is saved and
+released; the adapter retains the established identifier and a minimal native
+authentication binding (user identifier, authentication and expiration flags)
+only in request memory until completion or rejection. These are not new
+authentication credentials and are not intentionally logged or persisted
+separately. Native SQL errors can contain session parameters; the adapter
+does not forward the native SQL error text for session-open/save failures.
+Host-side database logs or benchmarks may still record SQL, and must be
+appropriately restricted and configured. On
+resume, the adapter uses the existing ILIAS database connection and a short
+transaction locking the existing session row in `usr_session`. It checks expiry
+and the freshly loaded binding before allowing access, rejects missing or
+changed sessions, and does not create a replacement session or cookie.
+The native handler continues to perform session persistence, expiration and
+deletion. BASE3 destruction remains limited to its prefixed values. Normal
+ILIAS logout and session retention remain host-owned. No additional recipients,
+external transfers, storage, schema or retention policy are introduced.
+
+The native ILIAS 11 database session handler does not hold a global read/write
+lock; the resumed BASE3 scope is not a guarantee of serialization against other
+native requests that already loaded a session snapshot. The host must provide
+transactional row locking for `usr_session`; verify concurrent logout and
+requests on the deployed system. The adapter does not replace native session
+authorization or revocation policy. Connection probing and recovery use the
+same ILIAS database service and do not replay uncertain operations.
+
+
 ## 5. User and RBAC data
 
 `Base3IliasUsermanager` exposes ILIAS identity and authorization data through the BASE3 usermanager contract.

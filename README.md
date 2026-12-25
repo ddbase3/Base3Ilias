@@ -165,6 +165,71 @@ transaction control with the adapter. No second connection or change to the host
 transaction settings is required. Transaction statements do not replace the last
 statement's affected-row or insert-ID information.
 
+### Shared connection and session lifecycle (CoreFoundation 5.1.7)
+
+The existing DIC database service remains the only database connection owner.
+The adapter reuses the Foundation connection-scope helper. It checks an idle
+connection with a read-only probe before new work and calls the native
+`ilDBPdoInterface::connect()` only after a recognized connection-loss error
+(including the original PDO cause preserved by ILIAS). No application query is
+replayed. Inside a transaction or connection scope, a lost connection fails
+instead of reconnecting. Logical disconnect detaches the BASE3 adapter, not
+the ILIAS service, and is forbidden inside a pinned scope or transaction.
+
+`Base3IliasSession` now requires the existing shared `IDatabase` in its constructor.
+The plugin injects it at the existing ISession binding. No extra session,
+cookie, database service, storage area or user authorization is introduced.
+The adapter adopts only the active ILIAS PHP session on initial start. It uses
+the Foundation release/resume logic to save and release before streaming or
+long work. Its stable session ID is not proof of authorization. Only
+`base3_`-prefixed values are exposed; destroy clears only these values.
+
+ILIAS 11's native `ilSessionDBHandler` reads and writes complete session rows
+without a lock between read and write. On a BASE3 resume, the adapter pins the
+existing, unexpired `usr_session` row with `SELECT ... FOR UPDATE` on the existing
+ILIAS MySQL/MariaDB connection. The same native PHP handler loads and saves the
+row, and the short transaction completes before the caller continues. A
+missing/expired row, a changed session ID, a changed persisted authentication
+binding or a failed save rejects the resume; the adapter cannot recreate a
+missing session. Scoped code must be short and session-local, not perform
+independent transactions, network requests or long work. The native session
+table must use InnoDB or an equivalent transactional engine with row locks.
+
+Existing ILIAS requests that do not use the BASE3 resume boundary retain
+their native session behavior. This is not a new global session locking
+scheme and does not guarantee serialization of an unrelated ILIAS request
+that already loaded a session snapshot. Validate simultaneous normal ILIAS
+requests, chatbot requests and logout on the deployed host. The initial
+native session retains its host-managed lifecycle. No ILIAS core file or
+database schema change is required.
+
+Native API references reviewed against the ILIAS release_11 source:
+- https://github.com/ILIAS-eLearning/ILIAS/blob/release_11/components/ILIAS/Database/classes/PDO/class.ilDBPdo.php
+- https://github.com/ILIAS-eLearning/ILIAS/blob/release_11/components/ILIAS/Authentication/classes/class.ilAuthSession.php
+- https://github.com/ILIAS-eLearning/ILIAS/blob/release_11/components/ILIAS/Authentication/classes/class.ilSessionDBHandler.php
+- https://github.com/ILIAS-eLearning/ILIAS/blob/release_11/components/ILIAS/Authentication/classes/class.ilSession.php
+
+Deployment: stop active chatbot turns before updating; apply the patch from the
+ILIAS installation root and regenerate the existing BASE3 classmap and
+constructor cache. By default these are the two PHP files
+`classmap.php` and `ctorcache.php` under the client data
+`base3/artifacts/` directory (`DIR_TMP`). Do not delete the whole directory or
+any user data. The short-lived pending-turn records created using raw
+PHP session storage by older chatbot releases are not imported into the
+prefixed ILIAS session storage; restart any outstanding request.
+
+Run the included adapter suites using the established
+`bash components/Base3/Base3Ilias/tools/test-base3.sh --filter 'Base3Ilias(Database|Session)'`
+command from the ILIAS installation. The session unit tests exercise the
+native key API on a disposable PHP file session and mock the native row access;
+they do not exercise the production ILIAS database save handler. In a staging
+client, verify the transactional engine of `usr_session`, normal navigation
+and DB migrations, chat with SSE and session memory, parallel navigation,
+cancellation, logout or identity switch while a chat is waiting, and a
+subsequent chat following database idle timeout. Verify no expired/deleted
+session is recreated and no failed application SQL is replayed.
+
+
 
 ## Production PHP error reporting
 

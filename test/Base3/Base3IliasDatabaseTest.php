@@ -261,6 +261,106 @@ final class Base3IliasDatabaseTest extends TestCase {
 		self::assertFalse($adapter->isError());
 	}
 
+
+	public function testNestedConnectionScopesReuseNativeConnectionAndRejectDisconnect(): void {
+		$db = $this->createMock(ilDBPdoInterface::class);
+		$db->expects(self::never())->method('connect');
+		$db->expects(self::once())->method('manipulate')->willReturn(1);
+		$db->expects(self::once())->method('getLastInsertId')->willReturn(0);
+		$adapter = $this->createAdapter($db);
+		$result = $adapter->withConnectionScope(function() use ($adapter): string {
+			try {
+				$adapter->disconnect();
+				self::fail('Scoped connection was detached.');
+			} catch(RuntimeException $error) {
+				self::assertStringContainsString('pinned', $error->getMessage());
+			}
+			return $adapter->withConnectionScope(function() use ($adapter): string {
+				$adapter->nonQuery('UPDATE example_table SET name = name');
+				return 'done';
+			});
+		});
+		self::assertSame('done', $result);
+		$adapter->disconnect();
+		self::assertFalse($adapter->connected());
+		$adapter->connect();
+		self::assertTrue($adapter->connected());
+	}
+
+	public function testLostConnectionIsNeverReopenedInsideScopeOrWritesReplayed(): void {
+		$lost = new \PDOException('Native connection lost.', 2006);
+		$wrapped = new RuntimeException('Native PDO query failed.', 0, $lost);
+		$db = $this->createMock(ilDBPdoInterface::class);
+		$db->expects(self::once())->method('manipulate')->willThrowException($wrapped);
+		$db->expects(self::once())->method('connect')->willReturn(true);
+		$adapter = $this->createAdapter($db);
+		try {
+			$adapter->withConnectionScope(function() use ($adapter, $wrapped): void {
+				try {
+					$adapter->nonQuery('UPDATE example_table SET name = name');
+					self::fail('A failed statement was accepted.');
+				} catch(RuntimeException $error) {
+					self::assertSame($wrapped, $error);
+				}
+				self::assertFalse($adapter->connected());
+				try {
+					$adapter->connect();
+					self::fail('A scoped connection was reopened.');
+				} catch(RuntimeException $error) {
+					self::assertStringContainsString('Pinned', $error->getMessage());
+				}
+			});
+			self::fail('Lost scope returned success.');
+		} catch(RuntimeException $error) {
+			self::assertStringContainsString('Scoped database connection was lost', $error->getMessage());
+		}
+		$adapter->connect();
+		self::assertTrue($adapter->connected());
+	}
+
+	public function testIdleProbeReconnectsBeforeDispatchingNewWork(): void {
+		$db = $this->createMock(ilDBPdoInterface::class);
+		$db->expects(self::once())->method('query')->with('SELECT 1')->willThrowException(new \PDOException('Connection lost.', 2006));
+		$db->expects(self::once())->method('connect')->willReturn(true);
+		$db->expects(self::once())->method('manipulate')->with('UPDATE example_table SET name = name')->willReturn(1);
+		$db->expects(self::once())->method('getLastInsertId')->willReturn(0);
+		$adapter = $this->createAdapter($db);
+		(new \ReflectionProperty(Base3IliasDatabase::class, 'lastActivity'))->setValue($adapter, 0.0);
+		$adapter->nonQuery('UPDATE example_table SET name = name');
+		self::assertSame(1, $adapter->affectedRows());
+		self::assertFalse($adapter->isError());
+	}
+
+	public function testLostTransactionCannotCommitOrRollbackOnReplacementConnection(): void {
+		$db = $this->createMock(ilDBPdoInterface::class);
+		$db->expects(self::exactly(3))->method('manipulate')->willReturnCallback(
+			static function(string $sql): int {
+				if($sql === 'UPDATE example_table SET name = name') throw new \PDOException('Connection lost.', 2013);
+				self::assertContains($sql, ['SET TRANSACTION READ WRITE', 'START TRANSACTION']);
+				return 0;
+			}
+		);
+		$db->expects(self::once())->method('connect')->willReturn(true);
+		$adapter = $this->createAdapter($db);
+		$adapter->beginTransaction();
+		try {
+			$adapter->nonQuery('UPDATE example_table SET name = name');
+			self::fail('Lost write was accepted.');
+		} catch(\PDOException) {
+			self::assertFalse($adapter->connected());
+		}
+		foreach(['commit', 'rollback'] as $method) {
+			try {
+				$adapter->$method();
+				self::fail('Transaction completion on a lost connection was accepted.');
+			} catch(RuntimeException $error) {
+				self::assertStringContainsString('Pinned', $error->getMessage());
+			}
+		}
+		$adapter->connect();
+		self::assertTrue($adapter->connected());
+	}
+
 	private function createAdapter(ilDBPdoInterface $db): Base3IliasDatabase {
 		$GLOBALS['DIC'] = new Base3IliasDatabaseTestFixture1($db);
 

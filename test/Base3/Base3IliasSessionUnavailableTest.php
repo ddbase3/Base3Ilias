@@ -38,14 +38,21 @@ final class Base3IliasSessionUnavailableTest extends TestCase {
 		self::assertFalse($this->unavailableSession()->destroy());
 	}
 
-	public function testStartOnlyReportsNativePhpSessionState(): void {
+	public function testUnavailableHostSessionCannotBeOpened(): void {
 		$session = $this->unavailableSession();
-		self::assertSame(session_status() === PHP_SESSION_ACTIVE, $session->started());
-		self::assertSame($session->started(), $session->start());
+		self::assertFalse($session->started());
+		self::assertFalse($session->start());
 	}
 
 	public function testSessionIdDoesNotInventAnIndependentBase3Session(): void {
-		self::assertSame(session_id(), $this->unavailableSession()->getId());
+		self::assertSame('', $this->unavailableSession()->getId());
+	}
+
+	public function testUnavailableHostSessionDoesNotExecuteCallback(): void {
+		$this->expectException(\RuntimeException::class);
+		$this->unavailableSession()->withSession(static function(): void {
+			self::fail('Callback ran without a session.');
+		});
 	}
 
 	private function unavailableSession(): Base3IliasSession {
