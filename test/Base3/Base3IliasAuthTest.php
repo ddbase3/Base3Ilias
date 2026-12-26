@@ -38,15 +38,22 @@ final class Base3IliasAuthTest extends TestCase {
 		self::assertSame(427, (new Base3IliasAuth($session))->login());
 	}
 
-	public function testProvidedCredentialsCannotAuthenticateAnonymousIliasSession(): void {
+	public function testExplicitCredentialsNeverReadTheNativeSession(): void {
 		$session = $this->createMock(\ilAuthSession::class);
-		$session->method('getUserId')->willReturn(13);
-		self::assertNull((new Base3IliasAuth($session))->login(['username' => 'other-user']));
+		$session->expects(self::never())->method('getUserId');
+		$auth = new Base3IliasAuth($session);
+
+		self::assertNull($auth->login([]));
+		self::assertNull($auth->login(['username' => 'other-user']));
+		self::assertNull($auth->login(['username' => 'other-user', 'password' => 'example-password']));
 	}
 
-	public function testProvidedCredentialsDoNotOverrideIliasSessionIdentity(): void {
+	public function testExplicitCredentialDenialLeavesNativeSessionLoginUnchanged(): void {
 		$session = $this->createMock(\ilAuthSession::class);
-		$session->method('getUserId')->willReturn(427);
-		self::assertSame(427, (new Base3IliasAuth($session))->login(['username' => 'other-user']));
+		$session->expects(self::once())->method('getUserId')->willReturn(427);
+		$auth = new Base3IliasAuth($session);
+
+		self::assertNull($auth->login(['username' => 'other-user', 'password' => 'example-password']));
+		self::assertSame(427, $auth->login());
 	}
 }

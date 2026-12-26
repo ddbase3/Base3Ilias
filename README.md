@@ -94,6 +94,19 @@ The main goal of **Base3Ilias** is to allow developers to:
 - Usage of already developed BASE3 Plugins like AI tools, chatbot, agent system, reporting, crm, different api connectors and more
 - Expose ILIAS Resource Storage Service resources through the ResourceFoundation file-storage contracts
 
+## Authentication contract boundary
+
+`Base3IliasAuth::login()` continues to resolve the current native ILIAS session.
+When any explicit credentials array is supplied (including an empty or
+incomplete array), it returns `null` without reading the session. BASE3 does
+not implement an independent ILIAS credential check or treat the active host
+user as proof of the supplied credentials. Native ILIAS login, logout and
+session handling remain unchanged.
+
+Run the existing `test/Base3/Base3IliasAuthTest.php` via the repository's
+PHPUnit tooling to verify anonymous, native-user and explicit-credential
+behavior.
+
 ## Native ILIAS user enumeration (9 to 11)
 
 `Base3IliasUsermanager::getAllUsers()` reads the ILIAS user directory via the

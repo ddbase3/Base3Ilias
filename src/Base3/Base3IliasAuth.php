@@ -23,17 +23,20 @@ class Base3IliasAuth extends AbstractAuth {
 
 	public function __construct(private readonly \ilAuthSession $ilAuthSession) {}
 
-        // Implementation of IBase
+	// Implementation of IBase
 
-        public static function getName(): string {
-                return "base3iliasauth";
-        }
+	public static function getName(): string {
+		return "base3iliasauth";
+	}
 
-        // Implementation of IAuthentication
+	// Implementation of IAuthentication
 
 	public function login(?array $credentials = null) {
+		// BASE3 must never substitute the native session for explicit credentials.
+		if ($credentials !== null) return null;
+
 		$userId = $this->ilAuthSession->getUserId();
 		return $userId == 13 ? null : $userId;
-        }
+	}
 }
 

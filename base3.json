@@ -2,7 +2,7 @@
 	"manifestVersion": 1,
 	"name": "Base3Ilias",
 	"namespace": "Base3\\Base3Ilias",
-	"version": "5.0.1",
+	"version": "5.0.2",
 	"description": "Integration of the BASE3 Ecosystem with ILIAS LMS",
 	"license": "GPL-3.0-or-later",
 	"maintainers": [

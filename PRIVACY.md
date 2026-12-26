@@ -38,7 +38,7 @@ Main technical paths are:
 
 The anonymous ILIAS account is treated as unauthenticated. The component does not implement a separate password store or independent login database.
 
-The authentication adapter therefore processes the ILIAS user identifier required to establish the current BASE3 identity.
+The authentication adapter therefore processes the ILIAS user identifier required to establish the current BASE3 identity. When explicit credentials are passed to `login()`, the adapter returns `null` before consulting the ILIAS session. It does not validate, retain, log or transfer the supplied credentials and does not substitute the active ILIAS identity. Native session processing, retention and logout remain host-owned.
 
 ## 4. Session data
 
